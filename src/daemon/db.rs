@@ -5,6 +5,7 @@ use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde::Serialize;
 use rusqlite::OptionalExtension;
+use std::collections::HashMap;
 
 pub fn init_db(conn: &Connection) -> DaemonResult<&Connection> {
     conn.execute_batch(
@@ -25,6 +26,11 @@ pub fn init_db(conn: &Connection) -> DaemonResult<&Connection> {
             target TEXT,
             duration_seconds INTEGER,
             date TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS screentime (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            window_name TEXT NOT NULL,
+            timestamp INTEGER NOT NULL
         );
         "#,
     )?;
@@ -208,4 +214,24 @@ mod tests {
         assert_eq!(schedules.len(), 1);
         assert_eq!(schedules[0].id, id);
     }
+}
+
+pub fn get_screentime_summary(conn: &rusqlite::Connection) -> rusqlite::Result<HashMap<String, i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT window_name, SUM(duration_sec) as total_time
+         FROM screentime
+         GROUP BY window_name
+         ORDER BY total_time DESC;"
+    )?;
+
+    let mut rows = stmt.query([])?;
+    let mut summary = HashMap::new();
+
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let total: i64 = row.get(1)?;
+        summary.insert(name, total);
+    }
+
+    Ok(summary)
 }

@@ -15,6 +15,12 @@ pub enum DaemonError {
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
+    #[error("i3 establish error: {0}")]
+    I3Conn(#[from] i3ipc::EstablishError),
+
+    #[error("i3 message error: {0}")]
+    I3Msg(#[from] i3ipc::MessageError),
+
     #[error("Other error: {0}")]
     Other(String),
 }

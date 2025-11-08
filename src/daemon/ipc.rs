@@ -10,7 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use crate::common::error::DaemonResult;
 use crate::daemon::{db, hosts}; // include hosts module
 
-#[derive(Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum IpcCommand {
     AddRule { target: String },
@@ -19,9 +19,11 @@ pub enum IpcCommand {
     EnableRule { id: i64, enabled: bool },
     SetSchedule { start: String, end: String },
     GetSchedule,
+    ListScreentime,
+    ScreentimeBreakdown,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct IpcResponse {
     pub ok: bool,
     pub msg: Option<String>,
@@ -128,6 +130,30 @@ async fn handle_client(stream: &mut UnixStream, conn: Arc<Mutex<rusqlite::Connec
                     data: Some(serde_json::json!(sched)),
                 }
             }
+            IpcCommand::ListScreentime => {
+                let data = db::get_screentime_summary(&db_conn)?;
+                IpcResponse { ok: true, msg: None, data: Some(serde_json::json!(data)) }
+            }
+            IpcCommand::ScreentimeBreakdown => {
+                let mut db_conn = conn.lock().await;
+                let mut stmt = db_conn.prepare(
+                    "SELECT window_name, COUNT(*) AS focus_count
+                    FROM screentime
+                    WHERE timestamp >= DATE('now')
+                    GROUP BY window_name"
+                )?;
+
+                let rows = stmt.query_map([], |row| {
+                    Ok(serde_json::json!({
+                        "window_name": row.get::<_, String>(0)?,
+                        "focus_count": row.get::<_, i64>(1)?
+                    }))
+                })?;
+
+                let breakdown: Vec<_> = rows.filter_map(|r| r.ok()).collect();
+                IpcResponse { ok: true, msg: None, data: Some(serde_json::json!(breakdown)) }
+            }
+
 
         },
 
