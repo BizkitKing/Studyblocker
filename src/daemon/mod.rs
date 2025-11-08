@@ -19,23 +19,25 @@ pub async fn run_daemon() -> DaemonResult<()> {
     use tokio::sync::Mutex;
 
     // Open database
-    let conn = rusqlite::Connection::open("/var/lib/studyblocker/studyblocker.db")?;
-    db::init_db(&conn)?; // Make sure tables exist
+    let db_conn = rusqlite::Connection::open("/var/lib/studyblocker/studyblocker.db")?;
+    db::init_db(&db_conn)?; // Make sure tables exist
 
     // Wrap it in Arc<Mutex> for async shared access
-    let db_conn = Arc::new(Mutex::new(conn));
+    let db_conn_arc = Arc::new(Mutex::new(db_conn));
 
     // Start the scheduler in the background
-    let value = db_conn.clone();
-    tokio::spawn(async move {
-        if let Err(e) = scheduler::start_scheduler(value.clone()).await {
-            eprintln!("Scheduler failed: {e}");
+    tokio::spawn({
+        let db_conn_arc = db_conn_arc.clone();
+        async move {
+            if let Err(e) = scheduler::start_scheduler(db_conn_arc).await {
+                eprintln!("Scheduler failed: {e}");
+            }
         }
     });
 
 
     // Start the IPC server (await it since it runs the main loop)
     let socket_path = "/tmp/studyblocker.sock";
-    ipc::start_ipc_server(socket_path, db_conn).await
+    ipc::start_ipc_server(socket_path, db_conn_arc).await
 }
 

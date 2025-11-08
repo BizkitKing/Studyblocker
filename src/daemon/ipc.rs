@@ -117,7 +117,7 @@ async fn handle_client(stream: &mut UnixStream, conn: Arc<Mutex<rusqlite::Connec
 
             IpcCommand::SetSchedule { start, end } => {
                 db::set_schedule(&db_conn, &start, &end)?;
-                IpcResponse { ok: true, msg: Some("Schedule updated".into()), data: None }
+                IpcResponse { ok: true, msg: Some(format!("Schedule set from {} to {}", start, end)), data: None }
             }
 
             IpcCommand::GetSchedule => {

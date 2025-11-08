@@ -1,42 +1,58 @@
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use chrono::{Local, NaiveTime, Timelike};
+use chrono::{Local, NaiveTime};
 use crate::daemon::{db, blocker::hosts};
 use crate::common::error::DaemonResult;
 
+/// Runs continuously, enforcing block/unblock based on schedule + DB rules.
 pub async fn start_scheduler(conn: Arc<Mutex<rusqlite::Connection>>) -> DaemonResult<()> {
     loop {
-        // 🔹 Grab the DB connection
-        let db_conn = conn.lock().await;
+        {
+            let db_conn = conn.lock().await;
 
-        // 🔹 Try to load schedule from DB
-        let sched = db::get_schedule(&db_conn)?;
-        drop(db_conn); // release DB lock ASAP
+            // Load current schedule if available
+            let sched = db::get_schedule(&db_conn)?;
+            let (start, end) = if let Some((start_str, end_str)) = sched {
+                let s = NaiveTime::parse_from_str(&start_str, "%H:%M").unwrap();
+                let e = NaiveTime::parse_from_str(&end_str, "%H:%M").unwrap();
+                (s, e)
+            } else {
+                // Default: 09:00–17:00
+                (
+                    NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
+                    NaiveTime::from_hms_opt(17, 0, 0).unwrap(),
+                )
+            };
 
-        // 🔹 Pick schedule: use DB if available, otherwise default
-        let schedule = if let Some((start_str, end_str)) = sched {
-            let start = NaiveTime::parse_from_str(&start_str, "%H:%M").unwrap();
-            let end = NaiveTime::parse_from_str(&end_str, "%H:%M").unwrap();
-            (start, end)
-        } else {
-            (
-                NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
-                NaiveTime::from_hms_opt(17, 0, 0).unwrap(),
-            )
-        };
+            let now = Local::now().time();
 
-        // 🔹 Check current time
-        let now = Local::now().time();
+            if now >= start && now <= end {
+                println!("[scheduler] Within block window ({start}–{end}) — enforcing rules");
 
-        if now >= schedule.0 && now <= schedule.1 {
-            println!("[scheduler] Within block window — enforcing hosts rules");
-            // In the future: query rules, call hosts::block_sites(...)
-        } else {
-            println!("[scheduler] Outside block window — restoring hosts");
-            // In the future: hosts::restore_backup()
+                // ✅ Get all enabled rules
+                let rules = db::list_rules(&db_conn)?;
+                let enabled_targets: Vec<String> = rules
+                    .into_iter()
+                    .filter(|r| r.enabled)
+                    .map(|r| r.target)
+                    .collect();
+
+                if !enabled_targets.is_empty() {
+                    if let Err(e) = hosts::block_sites(&enabled_targets) {
+                        eprintln!("[scheduler] Failed to block sites: {e}");
+                    } else {
+                        println!("[scheduler] Blocked {} sites", enabled_targets.len());
+                    }
+                }
+            } else {
+                println!("[scheduler] Outside block window ({start}–{end}) — restoring hosts");
+                if let Err(e) = hosts::restore_backup() {
+                    eprintln!("[scheduler] Failed to restore hosts: {e}");
+                }
+            }
         }
 
-        // 🔹 Sleep for a while before checking again
+        // Check every minute
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     }
 }
